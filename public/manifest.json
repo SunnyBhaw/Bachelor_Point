@@ -1,7 +1,7 @@
 {
   "name": "Bachelor Point - Smart Mess Manager",
   "short_name": "Bachelor Point",
-  "description": "Manage bachelor mess rent, utility splits, and shared grocery pantry seamlessly offline & online.",
+  "description": "Manage bachelor mess rent, utility splits, daily meals & mess bazaar calculation seamlessly offline & online.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F8FAFC",

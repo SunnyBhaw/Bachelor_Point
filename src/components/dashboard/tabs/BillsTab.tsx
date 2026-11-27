@@ -1,6 +1,5 @@
 'use client';
 
-import React from 'react';
 import {
   Receipt,
   CheckCircle2,
@@ -52,8 +51,93 @@ export default function BillsTab({
   onToggleUtilityBill,
   onDeleteBill,
 }: BillsTabProps) {
+  const totalBillsAmount = currentCycle.bills.reduce((acc, b) => acc + b.totalAmount, 0);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-in fade-in duration-150">
+      {/* 1. Context-Aware Bills Summary Cards (Feature 1 & Feature 3) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        {/* Card 1: Landlord House Rent */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs relative overflow-hidden group">
+          <div className="flex items-center justify-between pb-1">
+            <span className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
+              <Home className="w-3.5 h-3.5 text-indigo-600" />
+              বাড়িভাড়া (House Rent)
+            </span>
+          </div>
+          <div className="mt-1 flex items-baseline gap-1">
+            <span className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+              ৳{Math.round(totalRoomRent)}
+            </span>
+          </div>
+          <div className="mt-1.5">
+            {currentCycle.houseRentPaid ? (
+              <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <CheckCircle2 className="w-3 h-3 text-emerald-600" /> পরিশোধিত (Paid)
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                <AlertCircle className="w-3 h-3 text-rose-600" /> বকেয়া (Due to Landlord)
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Card 2: Total Utility Bills */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs relative overflow-hidden group">
+          <div className="flex items-center justify-between pb-1">
+            <span className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
+              <Receipt className="w-3.5 h-3.5 text-amber-600" />
+              মোট ইউটিলিটি বিল
+            </span>
+          </div>
+          <div className="mt-1 flex items-baseline gap-1">
+            <span className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+              ৳{Math.round(totalBillsAmount)}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1 truncate">
+            {currentCycle.bills.length} টি বিল সক্রিয় রয়েছে
+          </p>
+        </div>
+
+        {/* Card 3: Total Paid Out */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs relative overflow-hidden group">
+          <div className="flex items-center justify-between pb-1">
+            <span className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              পরিশোধিত খরচ (Paid Out)
+            </span>
+          </div>
+          <div className="mt-1 flex items-baseline gap-1">
+            <span className="text-2xl sm:text-3xl font-black text-emerald-600 tracking-tight">
+              ৳{Math.round(totalPaidOutExpenses)}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1 truncate">
+            {currentCycle.houseRentPaid ? 'বাড়িভাড়া সহ ' : ''}{totalPaidBillsCount} টি বিল পরিশোধ
+          </p>
+        </div>
+
+        {/* Card 4: Remaining to Pay */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs relative overflow-hidden group">
+          <div className="flex items-center justify-between pb-1">
+            <span className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
+              বাকি খরচ (Pending)
+            </span>
+          </div>
+          <div className="mt-1 flex items-baseline gap-1">
+            <span className="text-2xl sm:text-3xl font-black text-rose-600 tracking-tight">
+              ৳{Math.round(totalRemainingExpensesToPay)}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1 truncate">
+            {totalRemainingExpensesToPay === 0 ? 'সব খরচ পরিশোধিত ✓' : 'ভেন্ডরদের পরিশোধ বাকি'}
+          </p>
+        </div>
+      </div>
+
       {/* Mess Outgoing Payouts Tracker (House Rent + Utilities) */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100">
@@ -175,27 +259,29 @@ export default function BillsTab({
             </div>
           </div>
 
-          {/* Action button */}
-          <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-            {currentCycle.houseRentPaid ? (
-              <button
-                type="button"
-                onClick={onMarkHouseRentUnpaid}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-rose-600 hover:bg-white bg-white/80 border border-slate-200 rounded-xl transition-all cursor-pointer touch-manipulation"
-              >
-                Mark as Unpaid
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenHouseRentModal}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer touch-manipulation"
-              >
-                <Check className="w-4 h-4" />
-                Mark House Rent as Paid
-              </button>
-            )}
-          </div>
+          {/* Action button: Admin only */}
+          {isAdmin && (
+            <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+              {currentCycle.houseRentPaid ? (
+                <button
+                  type="button"
+                  onClick={onMarkHouseRentUnpaid}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-rose-600 hover:bg-white bg-white/80 border border-slate-200 rounded-xl transition-all cursor-pointer touch-manipulation"
+                >
+                  Mark as Unpaid
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenHouseRentModal}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer touch-manipulation"
+                >
+                  <Check className="w-4 h-4" />
+                  Mark House Rent as Paid
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -208,20 +294,22 @@ export default function BillsTab({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (!isAdmin) {
-              onOpenPinModal();
-            } else {
-              onOpenAddBillModal();
-            }
-          }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-bold shadow-sm transition-colors cursor-pointer"
-        >
-          {isAdmin ? <Plus className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
-          Add Bill
-        </button>
+        {!currentCycle.isClosed && (
+          <button
+            type="button"
+            onClick={() => {
+              if (!isAdmin) {
+                onOpenPinModal();
+              } else {
+                onOpenAddBillModal();
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-bold shadow-sm transition-colors cursor-pointer"
+          >
+            {isAdmin ? <Plus className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+            Add Bill
+          </button>
+        )}
       </div>
 
       {/* Meal Guest Summary Alert if extra people share any bill (like Gas) */}
@@ -271,9 +359,6 @@ export default function BillsTab({
               bill.splitCount && bill.splitCount > 0 ? bill.splitCount : memberCount;
             const exactSplit =
               effectiveSplitPeople > 0 ? bill.totalAmount / effectiveSplitPeople : 0;
-            const totalCollectedForThisBill =
-              bill.collectedPerPerson * effectiveSplitPeople;
-            const diff = totalCollectedForThisBill - bill.totalAmount;
             const hasGuests = effectiveSplitPeople > memberCount;
             const guestCount = effectiveSplitPeople - memberCount;
 
@@ -424,28 +509,6 @@ export default function BillsTab({
                         </div>
                       )}
                     </div>
-
-                    {/* Bill Net Variance */}
-                    <div className="bg-slate-50 px-3 py-2 rounded-lg border border-slate-200 text-center min-w-[110px]">
-                      <span className="text-[10px] uppercase font-bold text-slate-400 block">
-                        Adjustment
-                      </span>
-                      <span
-                        className={`text-xs font-extrabold ${
-                          diff === 0
-                            ? 'text-slate-600'
-                            : diff > 0
-                            ? 'text-emerald-600'
-                            : 'text-rose-600'
-                        }`}
-                      >
-                        {diff === 0
-                          ? 'Exact (0)'
-                          : diff > 0
-                          ? `+৳${diff.toFixed(0)} Gain`
-                          : `-৳${Math.abs(diff).toFixed(0)} Loss`}
-                      </span>
-                    </div>
                   </div>
 
                   {/* Right: Actions */}
@@ -487,24 +550,28 @@ export default function BillsTab({
                     )}
                   </div>
 
-                  {/* Toggle button - Open to all roommates */}
-                  {bill.isPaid ? (
-                    <button
-                      type="button"
-                      onClick={() => onToggleUtilityBill(bill.id, false)}
-                      className="px-2.5 py-1 text-xs font-semibold text-slate-500 hover:text-amber-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer touch-manipulation"
-                    >
-                      Mark Pending
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => onToggleUtilityBill(bill.id, true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs cursor-pointer touch-manipulation"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      Mark as Paid
-                    </button>
+                  {/* Toggle button - Strictly Admin Only */}
+                  {isAdmin && (
+                    <div>
+                      {bill.isPaid ? (
+                        <button
+                          type="button"
+                          onClick={() => onToggleUtilityBill(bill.id, false)}
+                          className="px-2.5 py-1 text-xs font-semibold text-slate-500 hover:text-amber-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer touch-manipulation"
+                        >
+                          Mark Pending
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onToggleUtilityBill(bill.id, true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs cursor-pointer touch-manipulation"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Mark as Paid
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

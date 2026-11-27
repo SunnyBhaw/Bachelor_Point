@@ -1,12 +1,40 @@
-import React from 'react';
+import { cleanPhoneNumber } from './banglaUtils';
+
+/**
+ * Checks if a given phone number can be normalized into a valid WhatsApp mobile number.
+ * Supports standard Bangladesh numbers (11 digits e.g. 01712345678, +8801712345678, ০১৭১২৩৪৫৬৭৮)
+ * as well as general international numbers (10 to 15 digits).
+ */
+export function isValidWhatsAppNumber(phone?: string | null): boolean {
+  if (!phone) return false;
+  let digits = cleanPhoneNumber(phone);
+  if (digits.startsWith('00')) {
+    digits = digits.substring(2);
+  }
+  if (digits.startsWith('880')) {
+    return digits.length === 13 && /^8801[3-9]\d{8}$/.test(digits);
+  }
+  if (digits.startsWith('0')) {
+    return digits.length === 11 && /^01[3-9]\d{8}$/.test(digits);
+  }
+  if (digits.length === 10 && digits.startsWith('1')) {
+    return /^1[3-9]\d{8}$/.test(digits);
+  }
+  return digits.length >= 10 && digits.length <= 15;
+}
 
 /**
  * Normalizes phone numbers (especially Bangladesh numbers) into international WhatsApp format.
- * E.g. "01712345678" -> "8801712345678"
+ * Converts Bengali digits (০-৯) to international ASCII format.
+ * E.g. "01712345678" / "০১৭১২৩৪৫৬৭৮" -> "8801712345678"
  * E.g. "+880 1812-345678" -> "8801812345678"
  */
 export function formatWhatsAppNumber(phone: string): string {
-  const digits = phone.replace(/[^0-9]/g, '');
+  if (!phone) return '';
+  let digits = cleanPhoneNumber(phone);
+  if (digits.startsWith('00')) {
+    digits = digits.substring(2);
+  }
   if (digits.startsWith('880')) return digits;
   if (digits.startsWith('0')) return '88' + digits;
   if (digits.length === 10 && digits.startsWith('1')) return '880' + digits;
@@ -74,6 +102,42 @@ export function buildWhatsAppReceiptMessage({
   msg += `• Paid: ৳${Math.round(paidAmount)}\n`;
   msg += `Status: *Fully Cleared (পরিশোধ সম্পন্ন)* ✅\n\n`;
   msg += `Thank you for clearing your mess dues! 🏠`;
+  return msg;
+}
+
+/**
+ * Builds an itemized individual WhatsApp meal & bazaar breakdown message.
+ */
+export function buildWhatsAppMealSummaryMessage({
+  memberName,
+  cycleName,
+  totalMeals,
+  millRate,
+  mealCost,
+  mealDeposit,
+  mealBalance,
+}: {
+  memberName: string;
+  cycleName: string;
+  totalMeals: number;
+  millRate: number;
+  mealCost: number;
+  mealDeposit: number;
+  mealBalance: number;
+}): string {
+  let msg = `Salam ${memberName}! 🍲\n\n`;
+  msg += `*Bachelor Point - ${cycleName} Meal & Bazar Summary*\n`;
+  msg += `• Total Meals: ${totalMeals} meals\n`;
+  msg += `• Mill Rate: ৳${millRate.toFixed(2)} / meal\n`;
+  msg += `• Total Meal Cost: ৳${Math.round(mealCost)}\n`;
+  msg += `• Meal Deposit (জমা): ৳${Math.round(mealDeposit)}\n`;
+  msg += `--------------------------\n`;
+  if (mealBalance >= 0) {
+    msg += `✅ *Surplus / Refund: +৳${Math.round(mealBalance)}* (মেস থেকে ফেরত পাবে)\n\n`;
+  } else {
+    msg += `⚠️ *Remaining Meal Due: ৳${Math.round(Math.abs(mealBalance))}* (মিল বাবদ বকেয়া)\n\n`;
+  }
+  msg += `Bachelor Point Mess Management 🏠`;
   return msg;
 }
 

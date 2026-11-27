@@ -3,8 +3,8 @@ import {
   getBillingCycles,
   getOrCreateCurrentCycle,
   getAdminStatus,
+  getMealManagerStatus,
   getImportantNotes,
-  getPantryItems,
 } from '@/app/actions';
 import Dashboard from '@/components/Dashboard';
 
@@ -19,14 +19,14 @@ export default async function Home({
   const year = params.year ? parseInt(params.year) : undefined;
   const month = params.month ? parseInt(params.month) : undefined;
 
-  const [members, cycles, currentCycle, isAdmin, importantNotes, pantryItems] =
+  const [members, cycles, currentCycle, isAdmin, isMealManager, importantNotes] =
     await Promise.all([
       getMembers(),
       getBillingCycles(),
       getOrCreateCurrentCycle(year, month),
       getAdminStatus(),
+      getMealManagerStatus(),
       getImportantNotes(),
-      getPantryItems(),
     ]);
 
   if (!currentCycle) {
@@ -43,8 +43,8 @@ export default async function Home({
       initialCycles={cycles}
       currentCycle={currentCycle}
       initialIsAdmin={isAdmin}
+      initialIsMealManager={isMealManager && !isAdmin}
       initialImportantNotes={importantNotes}
-      initialPantryItems={pantryItems}
     />
   );
 }

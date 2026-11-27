@@ -35,11 +35,30 @@ export default function NoteModal({
   onSaveNote,
   isPending,
 }: NoteModalProps) {
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-100 max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
+    <div
+      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="note-modal-title"
+        className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-100 max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150"
+      >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
           <div className="flex items-center gap-2.5">
@@ -47,7 +66,7 @@ export default function NoteModal({
               <BookOpen className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">
+              <h3 id="note-modal-title" className="text-base font-bold text-slate-900">
                 {editingNoteId ? 'Edit Contact / Note' : 'Add Contact / Note'}
               </h3>
               <p className="text-xs text-slate-500">
@@ -117,6 +136,24 @@ export default function NoteModal({
               onChange={(e) => setNoteContact(e.target.value)}
               className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 focus:border-indigo-500 outline-hidden font-mono"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Category
+            </label>
+            <select
+              value={noteCategory}
+              onChange={(e) => setNoteCategory(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 focus:border-indigo-500 outline-hidden bg-white text-slate-800"
+            >
+              <option value="CONTACT">📞 Contact (যোগাযোগ)</option>
+              <option value="SERVICES">⚡ Services (সার্ভিস)</option>
+              <option value="EMERGENCY">🚨 Emergency (জরুরি)</option>
+              <option value="RULES">📋 Mess Rules (নিয়মাবলী)</option>
+              <option value="NOTE">📝 Note / Memo (নোট)</option>
+              <option value="GENERAL">🏠 General (সাধারণ)</option>
+            </select>
           </div>
 
           <div>

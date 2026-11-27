@@ -11,8 +11,14 @@ model Member {
   id             String          @id @default(cuid())
   name           String
   phone          String
+  isActive       Boolean         @default(true)
+  leftAt         DateTime?
   createdAt      DateTime        @default(now())
   memberBillings MemberBilling[]
+  dailyMeals     DailyMeal[]
+  shoppedBazars  DailyBazar[]
+
+  @@index([isActive])
 }
 
 model BillingCycle {
@@ -24,9 +30,15 @@ model BillingCycle {
   houseRentPaid     Boolean         @default(false)
   houseRentPaidAt   DateTime?
   houseRentPaidNote String?
+  mealStartDate     String?         @db.VarChar(10) // Custom start date e.g. "2026-10-15"
+  mealEndDate       String?         @db.VarChar(10) // Custom end date e.g. "2026-11-30" (supports 1.5 months / random dates)
+  mealManagerId     String?                         // ID of active Meal Manager
+  mealManagerName   String?                         // Fallback name of active Meal Manager
   createdAt         DateTime        @default(now())
   bills             UtilityBill[]
   memberBillings    MemberBilling[]
+  dailyMeals        DailyMeal[]
+  dailyBazars       DailyBazar[]
 
   @@unique([year, month])
 }
@@ -35,15 +47,17 @@ model UtilityBill {
   id                 String       @id @default(cuid())
   billingCycleId     String
   billingCycle       BillingCycle @relation(fields: [billingCycleId], references: [id], onDelete: Cascade)
-  name               String       // e.g. "WiFi", "Gas", "Electricity", "Cook/Maid"
+  name               String // e.g. "WiFi", "Gas", "Electricity", "Cook/Maid"
   billType           String       @default("VARIABLE") // "FIXED" or "VARIABLE"
   totalAmount        Float
-  collectedPerPerson Float        // Custom collected per person (e.g. 165 or 285)
+  collectedPerPerson Float // Custom collected per person (e.g. 165 or 285)
   splitCount         Int?         @default(0) // 0 or null = default all members, > 0 = custom count (e.g. 7 for gas with guest)
   isPaid             Boolean      @default(false)
   paidAt             DateTime?
   paidNote           String?
   createdAt          DateTime     @default(now())
+
+  @@index([billingCycleId])
 }
 
 model MemberBilling {
@@ -51,13 +65,15 @@ model MemberBilling {
   billingCycleId String
   billingCycle   BillingCycle @relation(fields: [billingCycleId], references: [id], onDelete: Cascade)
   memberId       String
-  member         Member       @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  member         Member       @relation(fields: [memberId], references: [id], onDelete: Restrict)
   roomRent       Float        @default(0) // Individual room rent
   paidAmount     Float        @default(0) // Total amount paid so far
+  mealDeposit    Float        @default(0) // Advance money deposited for mess bazaar pool
   notes          String?
   updatedAt      DateTime     @updatedAt
 
   @@unique([billingCycleId, memberId])
+  @@index([memberId])
 }
 
 model Setting {
@@ -74,18 +90,39 @@ model ImportantNote {
   category      String   @default("CONTACT")
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+
+  @@index([createdAt])
 }
 
-model PantryItem {
-  id          String    @id @default(cuid())
-  name        String    // Item name, e.g. "মিনিকেট চাল ২৫ কেজি", "সয়াবিন তেল ৫ লিটার", "পেঁয়াজ ২ কেজি"
-  quantity    String?   // e.g. "5 kg", "1 bottle", "2 packs"
-  category    String    @default("GROCERY") // "GROCERY" (খাবার/বাজার), "ESSENTIAL" (সাবান/পরিষ্কার), "SPICE" (মসলা)
-  isCompleted Boolean   @default(false) // false = to buy, true = bought
-  urgency     String    @default("NORMAL") // "NORMAL", "URGENT" (জরুরী)
-  addedBy     String?   // Roommate name
-  notes       String?   // Notes or brand preference
-  completedAt DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+model DailyMeal {
+  id             String       @id @default(cuid())
+  billingCycleId String
+  billingCycle   BillingCycle @relation(fields: [billingCycleId], references: [id], onDelete: Cascade)
+  memberId       String
+  member         Member       @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  date           String       @db.VarChar(10) // "YYYY-MM-DD", e.g. "2026-10-07"
+  mealCount      Float        @default(0) // supports 0, 0.5, 1, 1.5, 2, 2.5, 3, etc.
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([billingCycleId, memberId, date])
+  @@index([billingCycleId, date])
+  @@index([memberId])
+}
+
+model DailyBazar {
+  id              String       @id @default(cuid())
+  billingCycleId  String
+  billingCycle    BillingCycle @relation(fields: [billingCycleId], references: [id], onDelete: Cascade)
+  shopperMemberId String?
+  shopperMember   Member?      @relation(fields: [shopperMemberId], references: [id], onDelete: SetNull)
+  shopperName     String? // Optional display/fallback name
+  date            String       @db.VarChar(10) // "YYYY-MM-DD", e.g. "2026-10-07"
+  amount          Float        @default(0) // Daily bazaar expenditure in BDT
+  description     String? // e.g. "মাছ, ডিম, শাকসবজি", "200 gas"
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@index([billingCycleId, date])
+  @@index([shopperMemberId])
 }

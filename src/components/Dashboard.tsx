@@ -1,18 +1,23 @@
 'use client';
 
+/* eslint-disable react-hooks/set-state-in-effect */
 import React, { useState, useTransition, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   addMember,
+  updateMember,
   deleteMember,
+  setMealManager,
+  changeMealManagerPin,
   addUtilityBill,
   updateUtilityBill,
   deleteUtilityBill,
   updateMemberBilling,
   quickSetMemberPayment,
   createBillingCycle,
-  verifyAdminPin,
-  lockAdmin,
+  toggleCycleLock,
+  verifyPin,
+  lockSession,
   changeAdminPin,
   addImportantNote,
   updateImportantNote,
@@ -26,13 +31,11 @@ import {
   BillingCycle,
   BillingCycleSummary,
   ImportantNote,
-  PantryItem,
   TabType,
   MemberBilling,
 } from './dashboard/types';
 
 import Header from './dashboard/Header';
-import SummaryCards from './dashboard/SummaryCards';
 import MobileDrawer from './dashboard/MobileDrawer';
 import MobileCycleModal from './dashboard/MobileCycleModal';
 import Toast, { ToastMessage } from './dashboard/Toast';
@@ -40,7 +43,7 @@ import PwaRegister from '@/components/PwaRegister';
 
 import DuesTab from './dashboard/tabs/DuesTab';
 import BillsTab from './dashboard/tabs/BillsTab';
-import PantryTab from './dashboard/tabs/PantryTab';
+import MealsTab from './dashboard/tabs/MealsTab';
 import MembersTab from './dashboard/tabs/MembersTab';
 import NotesTab from './dashboard/tabs/NotesTab';
 
@@ -50,16 +53,16 @@ import PinModal from './dashboard/modals/PinModal';
 import ChangePinModal from './dashboard/modals/ChangePinModal';
 import NoteModal from './dashboard/modals/NoteModal';
 import HouseRentModal from './dashboard/modals/HouseRentModal';
-
-export type { ImportantNote, BillingCycle, Member, MemberBilling, PantryItem };
+import FloatingDock from './dashboard/FloatingDock';
+import QuickActionSheet from './dashboard/modals/QuickActionSheet';
 
 interface DashboardProps {
   initialMembers: Member[];
   initialCycles: BillingCycleSummary[];
   currentCycle: BillingCycle;
   initialIsAdmin?: boolean;
+  initialIsMealManager?: boolean;
   initialImportantNotes?: ImportantNote[];
-  initialPantryItems?: PantryItem[];
 }
 
 export default function Dashboard({
@@ -67,40 +70,29 @@ export default function Dashboard({
   initialCycles,
   currentCycle: initialCycle,
   initialIsAdmin = false,
+  initialIsMealManager = false,
   initialImportantNotes = [],
-  initialPantryItems = [],
 }: DashboardProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
   // Core Data State (synchronized with Server Component props)
   const [isAdmin, setIsAdmin] = useState<boolean>(initialIsAdmin);
+  const [isMealManager, setIsMealManager] = useState<boolean>(initialIsMealManager);
   const [currentCycle, setCurrentCycle] = useState<BillingCycle>(initialCycle);
   const [members, setMembers] = useState<Member[]>(initialMembers);
   const [importantNotes, setImportantNotes] = useState<ImportantNote[]>(initialImportantNotes);
-  const [pantryItems, setPantryItems] = useState<PantryItem[]>(initialPantryItems);
-  const [activeTab, setActiveTab] = useState<TabType>('dues');
+  const [activeTab, setActiveTab] = useState<TabType>('meals');
+  const [mealSubView, setMealSubView] = useState<'daily' | 'balances' | 'matrix'>('daily');
 
-  // Synchronize local state when server props update (e.g., month navigation or router.refresh)
+  // Synchronize local state in a single unified pass when server props update (e.g. month navigation or router.refresh)
   useEffect(() => {
     setCurrentCycle(initialCycle);
-  }, [initialCycle]);
-
-  useEffect(() => {
     setMembers(initialMembers);
-  }, [initialMembers]);
-
-  useEffect(() => {
     setImportantNotes(initialImportantNotes);
-  }, [initialImportantNotes]);
-
-  useEffect(() => {
-    setPantryItems(initialPantryItems);
-  }, [initialPantryItems]);
-
-  useEffect(() => {
     setIsAdmin(initialIsAdmin);
-  }, [initialIsAdmin]);
+    setIsMealManager(initialIsMealManager);
+  }, [initialCycle, initialMembers, initialImportantNotes, initialIsAdmin, initialIsMealManager]);
 
   // Toast Notification System
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -130,12 +122,14 @@ export default function Dashboard({
   const [newMonthModalOpen, setNewMonthModalOpen] = useState(false);
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [houseRentModalOpen, setHouseRentModalOpen] = useState(false);
+  const [quickActionSheetOpen, setQuickActionSheetOpen] = useState(false);
 
   // Modal Inputs & Sub-States
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
   const [currentPinInput, setCurrentPinInput] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
+  const [confirmPinInput, setConfirmPinInput] = useState('');
   const [changePinError, setChangePinError] = useState('');
   const [changePinSuccess, setChangePinSuccess] = useState(false);
 
@@ -202,7 +196,6 @@ export default function Dashboard({
   const totalExpectedAmount = totalRoomRent + totalRoommatesUtility;
   const totalPaidAmount = currentCycle.memberBillings.reduce((acc, mb) => acc + mb.paidAmount, 0);
   const totalDuesPending = totalExpectedAmount - totalPaidAmount;
-  const pantryPendingCount = pantryItems.filter((i) => !i.isCompleted).length;
 
   const totalMessExpenses = totalRoomRent + totalBillsAmount;
   const paidBillsAmount = currentCycle.bills
@@ -217,33 +210,84 @@ export default function Dashboard({
   // Action Handlers
   // ----------------------------------------------------
 
-  // Security: PIN Unlock
+  // Security: Smart PIN Unlock (Admin or Meal Manager)
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pinInput.trim()) return;
     setPinError('');
 
     startTransition(async () => {
-      const res = await verifyAdminPin(pinInput);
+      const res = await verifyPin(pinInput);
       if (res.success) {
-        setIsAdmin(true);
-        setPinModalOpen(false);
-        setPinInput('');
-        showToast('Admin Mode Unlocked 🔓', 'success');
+        if (res.role === 'ADMIN') {
+          setIsAdmin(true);
+          setIsMealManager(false);
+          setPinModalOpen(false);
+          setPinInput('');
+          showToast('অ্যাডমিন মোড আনলক হয়েছে 👑 (সম্পূর্ণ এক্সেস)', 'success');
+        } else if (res.role === 'MEAL_MANAGER') {
+          setIsAdmin(false);
+          setIsMealManager(true);
+          setPinModalOpen(false);
+          setPinInput('');
+          showToast('মিল ম্যানেজার মোড আনলক হয়েছে 🧑‍🍳 (মিল ও বাজার খাতা)', 'success');
+        }
       } else {
-        setPinError(res.error || 'Incorrect PIN');
+        setPinError(res.error || 'ভুল পিন কোড');
       }
     });
   };
 
-  // Security: Lock Admin
-  const handleLock = async () => {
+  // Security: Lock Session
+  const handleLock = React.useCallback(async (silent = false) => {
     startTransition(async () => {
-      await lockAdmin();
+      await lockSession();
       setIsAdmin(false);
-      showToast('Admin Mode Locked 🔒', 'info');
+      setIsMealManager(false);
+      if (!silent) showToast('লক করা হয়েছে 🔒', 'info');
     });
-  };
+  }, [showToast]);
+
+  // Security: Inactivity Auto-Lock (15 minutes of zero activity)
+  useEffect(() => {
+    if (!isAdmin && !isMealManager) return;
+
+    const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
+    let lastActivity = Date.now();
+
+    const resetActivity = () => {
+      lastActivity = Date.now();
+    };
+
+    const checkInactivity = () => {
+      const elapsed = Date.now() - lastActivity;
+      if (elapsed >= INACTIVITY_TIMEOUT_MS) {
+        handleLock(true);
+        showToast('নিষ্ক্রিয়তার কারণে সেশন স্বয়ংক্রিয়ভাবে লক করা হয়েছে 🔒', 'info');
+      }
+    };
+
+    const events = ['mousedown', 'keydown', 'touchstart', 'scroll'];
+    const handleUserActivity = () => {
+      resetActivity();
+    };
+
+    events.forEach((evt) => window.addEventListener(evt, handleUserActivity, { passive: true }));
+    const timer = setInterval(checkInactivity, 30 * 1000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkInactivity();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, handleUserActivity));
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isAdmin, isMealManager, handleLock, showToast]);
 
   // Security: Change PIN
   const handleChangePin = async (e: React.FormEvent) => {
@@ -251,13 +295,19 @@ export default function Dashboard({
     setChangePinError('');
     setChangePinSuccess(false);
 
+    if (newPinInput !== confirmPinInput) {
+      setChangePinError('নতুন পিন এবং নিশ্চিতকরণ পিন মিলছে না');
+      return;
+    }
+
     startTransition(async () => {
-      const res = await changeAdminPin(currentPinInput, newPinInput);
+      const res = await changeAdminPin(currentPinInput, newPinInput, confirmPinInput);
       if (res.success) {
         setChangePinSuccess(true);
         setCurrentPinInput('');
         setNewPinInput('');
-        showToast('Admin PIN updated successfully!', 'success');
+        setConfirmPinInput('');
+        showToast('অ্যাডমিন পিন সফলভাবে আপডেট হয়েছে! 👑', 'success');
         setTimeout(() => {
           setChangePinModalOpen(false);
           setChangePinSuccess(false);
@@ -295,9 +345,9 @@ export default function Dashboard({
     });
   };
 
-  // Delete Member
+  // Delete / Deactivate Member
   const handleDeleteMember = async (id: string, name: string) => {
-    if (!confirm(`Are you sure you want to delete ${name}?`)) return;
+    if (!confirm(`Are you sure you want to remove ${name}? Their past billing records and receipts will remain safely preserved.`)) return;
 
     startTransition(async () => {
       try {
@@ -305,14 +355,75 @@ export default function Dashboard({
         setMembers((prev) => prev.filter((m) => m.id !== id));
         setCurrentCycle((prev) => ({
           ...prev,
-          memberBillings: prev.memberBillings.filter((mb) => mb.memberId !== id),
+          mealManagerId: prev.mealManagerId === id ? null : prev.mealManagerId,
+          mealManagerName: prev.mealManagerId === id ? null : prev.mealManagerName,
+          memberBillings: prev.memberBillings.filter(
+            (mb) =>
+              mb.memberId !== id ||
+              mb.paidAmount > 0 ||
+              mb.roomRent > 0 ||
+              (mb.mealDeposit && mb.mealDeposit > 0)
+          ),
         }));
-        showToast(`Member "${name}" deleted`, 'info');
+        showToast(`Member "${name}" removed`, 'info');
         router.refresh();
       } catch {
-        showToast('Failed to delete member', 'error');
+        showToast('Failed to remove member', 'error');
       }
     });
+  };
+
+  // Update Member Info (Name / Phone)
+  const handleUpdateMember = async (id: string, name: string, phone: string) => {
+    try {
+      const updated = await updateMember(id, name, phone);
+      startTransition(() => {
+        setMembers((prev) => prev.map((m) => (m.id === id ? updated : m)));
+        setCurrentCycle((prev) => ({
+          ...prev,
+          mealManagerName: prev.mealManagerId === id ? updated.name : prev.mealManagerName,
+          memberBillings: prev.memberBillings.map((mb) =>
+            mb.memberId === id ? { ...mb, member: { ...mb.member, name: updated.name, phone: updated.phone } } : mb
+          ),
+        }));
+      });
+      showToast(`সদস্য "${updated.name}"-এর তথ্য সফলভাবে আপডেট হয়েছে!`, 'success');
+      router.refresh();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'সদস্যের তথ্য আপডেট করতে ব্যর্থ', 'error');
+      throw err;
+    }
+  };
+
+  // Designate / Revoke Meal Manager
+  const handleSetMealManager = async (memberId: string | null, pin?: string) => {
+    try {
+      if (pin && pin.trim().length > 0) {
+        if (pin.trim().length < 4) {
+          throw new Error('মিল ম্যানেজার পিন কমপক্ষে ৪ সংখ্যার হতে হবে');
+        }
+        await changeMealManagerPin(pin.trim());
+      }
+      await setMealManager(currentCycle.id, memberId);
+      const assignedMember = members.find((m) => m.id === memberId);
+      startTransition(() => {
+        setCurrentCycle((prev) => ({
+          ...prev,
+          mealManagerId: memberId,
+          mealManagerName: assignedMember ? assignedMember.name : null,
+        }));
+      });
+      showToast(
+        memberId && assignedMember
+          ? `"${assignedMember.name}"-কে চলতি মাসের মিল ম্যানেজার হিসেবে নিযুক্ত করা হয়েছে! 🧑‍🍳`
+          : 'মিল ম্যানেজার পদ সফলভাবে বাতিল করা হয়েছে',
+        'success'
+      );
+      router.refresh();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'মিল ম্যানেজার আপডেট করতে ব্যর্থ', 'error');
+      throw err;
+    }
   };
 
   // Add Utility Bill Form Handlers
@@ -398,6 +509,8 @@ export default function Dashboard({
     const bill = currentCycle.bills.find((b) => b.id === billId);
     if (!bill) return;
 
+    const previousBills = currentCycle.bills;
+
     setCurrentCycle((prev) => ({
       ...prev,
       bills: prev.bills.map((b) =>
@@ -406,13 +519,21 @@ export default function Dashboard({
     }));
 
     startTransition(async () => {
-      await updateUtilityBill(billId, {
-        name: bill.name,
-        billType: bill.billType as 'FIXED' | 'VARIABLE',
-        totalAmount: bill.totalAmount,
-        collectedPerPerson: newCollectedVal,
-        splitCount: bill.splitCount ?? 0,
-      });
+      try {
+        await updateUtilityBill(billId, {
+          name: bill.name,
+          billType: bill.billType as 'FIXED' | 'VARIABLE',
+          totalAmount: bill.totalAmount,
+          collectedPerPerson: newCollectedVal,
+          splitCount: bill.splitCount ?? 0,
+        });
+      } catch {
+        setCurrentCycle((prev) => ({
+          ...prev,
+          bills: previousBills,
+        }));
+        showToast('Failed to update collected amount. Reverted.', 'error');
+      }
     });
   };
 
@@ -421,6 +542,7 @@ export default function Dashboard({
     const bill = currentCycle.bills.find((b) => b.id === billId);
     if (!bill) return;
 
+    const previousBills = currentCycle.bills;
     const currentSplitPeople =
       bill.splitCount && bill.splitCount > 0 ? bill.splitCount : memberCount;
     let newCollected = bill.collectedPerPerson;
@@ -440,13 +562,21 @@ export default function Dashboard({
     }));
 
     startTransition(async () => {
-      await updateUtilityBill(billId, {
-        name: bill.name,
-        billType: bill.billType as 'FIXED' | 'VARIABLE',
-        totalAmount: bill.totalAmount,
-        collectedPerPerson: newCollected,
-        splitCount: newSplitCount,
-      });
+      try {
+        await updateUtilityBill(billId, {
+          name: bill.name,
+          billType: bill.billType as 'FIXED' | 'VARIABLE',
+          totalAmount: bill.totalAmount,
+          collectedPerPerson: newCollected,
+          splitCount: newSplitCount,
+        });
+      } catch {
+        setCurrentCycle((prev) => ({
+          ...prev,
+          bills: previousBills,
+        }));
+        showToast('Failed to update bill split. Reverted.', 'error');
+      }
     });
   };
 
@@ -456,25 +586,37 @@ export default function Dashboard({
     field: 'roomRent' | 'paidAmount',
     value: number
   ) => {
+    const previousBillings = currentCycle.memberBillings;
+    const mb = previousBillings.find((b) => b.id === memberBillingId);
+    if (!mb) return;
+
     setCurrentCycle((prev) => ({
       ...prev,
-      memberBillings: prev.memberBillings.map((mb) =>
-        mb.id === memberBillingId ? { ...mb, [field]: value } : mb
+      memberBillings: prev.memberBillings.map((b) =>
+        b.id === memberBillingId ? { ...b, [field]: value } : b
       ),
     }));
 
     startTransition(async () => {
-      const mb = currentCycle.memberBillings.find((b) => b.id === memberBillingId);
-      if (!mb) return;
-      await updateMemberBilling(memberBillingId, {
-        roomRent: field === 'roomRent' ? value : mb.roomRent,
-        paidAmount: field === 'paidAmount' ? value : mb.paidAmount,
-      });
+      try {
+        await updateMemberBilling(memberBillingId, {
+          roomRent: field === 'roomRent' ? value : mb.roomRent,
+          paidAmount: field === 'paidAmount' ? value : mb.paidAmount,
+        });
+      } catch {
+        setCurrentCycle((prev) => ({
+          ...prev,
+          memberBillings: previousBillings,
+        }));
+        showToast('Failed to update billing. Reverted.', 'error');
+      }
     });
   };
 
   // Quick 1-Tap Mark Fully Paid
   const handleQuickFullPay = (mb: MemberBilling, totalDue: number) => {
+    const previousBillings = currentCycle.memberBillings;
+
     setCurrentCycle((prev) => ({
       ...prev,
       memberBillings: prev.memberBillings.map((b) =>
@@ -487,13 +629,19 @@ export default function Dashboard({
         await quickSetMemberPayment(mb.id, totalDue);
         showToast(`৳${Math.round(totalDue)} recorded for ${mb.member.name}! 🎉`, 'success');
       } catch {
-        showToast('Failed to record payment', 'error');
+        setCurrentCycle((prev) => ({
+          ...prev,
+          memberBillings: previousBillings,
+        }));
+        showToast('Failed to record payment. Reverted.', 'error');
       }
     });
   };
 
   // Quick 1-Tap Reset Payment
   const handleQuickResetPay = (mb: MemberBilling) => {
+    const previousBillings = currentCycle.memberBillings;
+
     setCurrentCycle((prev) => ({
       ...prev,
       memberBillings: prev.memberBillings.map((b) =>
@@ -506,21 +654,55 @@ export default function Dashboard({
         await quickSetMemberPayment(mb.id, 0);
         showToast(`Reset payment for ${mb.member.name}`, 'info');
       } catch {
-        showToast('Failed to reset payment', 'error');
+        setCurrentCycle((prev) => ({
+          ...prev,
+          memberBillings: previousBillings,
+        }));
+        showToast('Failed to reset payment. Reverted.', 'error');
       }
     });
   };
 
-  // Create new Month (Client-side router push without hard reload)
+  // Create new Month
   const handleCreateMonth = async () => {
     startTransition(async () => {
       try {
         await createBillingCycle(selectedYear, selectedMonth);
         setNewMonthModalOpen(false);
-        showToast('Billing cycle ready!', 'success');
+        showToast('নতুন মাসের বিলিং সাইকেল সফলভাবে তৈরি হয়েছে! 📅', 'success');
         router.push(`/?year=${selectedYear}&month=${selectedMonth}`, { scroll: false });
+        router.refresh();
       } catch (err: unknown) {
-        showToast(err instanceof Error ? err.message : 'Failed to create month cycle', 'error');
+        showToast(err instanceof Error ? err.message : 'নতুন মাস তৈরি করতে ব্যর্থ', 'error');
+      }
+    });
+  };
+
+  // Toggle Cycle Lock (Close Month / Reopen Month - Admin Only)
+  const handleToggleCycleLock = async () => {
+    if (!isAdmin) {
+      setPinModalOpen(true);
+      return;
+    }
+    const actionText = currentCycle.isClosed ? 'পুনরায় আনলক' : 'সমাপ্ত ও লক';
+    if (!confirm(`আপনি কি "${currentCycle.name}" বিলিং সাইকেল ${actionText} করতে চান?`)) return;
+
+    startTransition(async () => {
+      try {
+        const updated = await toggleCycleLock(currentCycle.id);
+        setCurrentCycle((prev) => ({
+          ...prev,
+          isClosed: updated.isClosed,
+        }));
+        showToast(
+          updated.isClosed
+            ? `"${currentCycle.name}" সফলভাবে সমাপ্ত ও সংরক্ষিত (Archived) করা হয়েছে! 🔒`
+            : `"${currentCycle.name}" পুনরায় আনলক করা হয়েছে! 🔓`,
+          'success'
+        );
+        router.refresh();
+      } catch (err: unknown) {
+        showToast(err instanceof Error ? err.message : 'সাইকেল লক/আনলক করতে ব্যর্থ', 'error');
       }
     });
   };
@@ -677,7 +859,7 @@ export default function Dashboard({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-12 sm:pb-16">
+    <div className="min-h-screen bg-[#f8fafc] text-slate-900 pb-28 sm:pb-16">
       {/* PWA Service Worker & Online/Offline Status Indicator */}
       <PwaRegister />
 
@@ -686,40 +868,78 @@ export default function Dashboard({
         currentCycle={currentCycle}
         initialCycles={initialCycles}
         isAdmin={isAdmin}
+        isMealManager={isMealManager}
         activeTab={activeTab}
         totalDuesPending={totalDuesPending}
-        netUtilityAdjustment={netUtilityAdjustment}
         memberCount={memberCount}
         importantNotesCount={importantNotes.length}
-        pantryPendingCount={pantryPendingCount}
         onTabChange={handleTabSwitch}
         onSelectCycle={handleSelectCycle}
         onOpenMobileDrawer={() => setMobileDrawerOpen(true)}
         onOpenMobileCycleModal={() => setMobileCycleModalOpen(true)}
         onOpenNewMonthModal={() => setNewMonthModalOpen(true)}
+        onToggleCycleLock={handleToggleCycleLock}
         onOpenPinModal={() => setPinModalOpen(true)}
         onOpenChangePinModal={() => setChangePinModalOpen(true)}
         onLock={handleLock}
       />
 
       {/* Main Content Area */}
-      <main className="max-w-5xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6">
-        {/* Top 4 Summary Cards */}
-        <SummaryCards
-          memberCount={memberCount}
-          totalUtilitySharePerMember={totalUtilitySharePerMember}
-          billsCount={currentCycle.bills.length}
-          totalPaidAmount={totalPaidAmount}
-          totalExpectedAmount={totalExpectedAmount}
-          totalDuesPending={totalDuesPending}
-        />
+      <main className="max-w-5xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6 space-y-4 sm:space-y-6">
+        {/* Archive Lock Notice Banner */}
+        {currentCycle.isClosed && (
+          <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-bold text-lg shrink-0">
+                🔒
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="text-sm font-bold text-amber-950 truncate">
+                    {currentCycle.name} — সমাপ্ত ও সংরক্ষিত সাইকেল (Archived)
+                  </h4>
+                  <span className="px-2 py-0.5 rounded-md bg-amber-200/80 text-amber-900 font-bold text-[10px]">
+                    রিড-অনলি মোড
+                  </span>
+                </div>
+                <p className="text-xs text-amber-800/80 mt-0.5 leading-relaxed">
+                  এই মাসের সকল বাড়িভাড়া, ইউটিলিটি বিল ও মিল খাতার হিসাব সম্পন্ন হয়েছে। অতীত হিসাব অবিকল রাখতে পরিবর্তন লক রাখা হয়েছে।
+                </p>
+              </div>
+            </div>
 
-        {/* Tab 1: Member Dues & Collection */}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={handleToggleCycleLock}
+                disabled={isPending}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 transition-colors shadow-2xs cursor-pointer shrink-0 self-end sm:self-center"
+              >
+                পুনরায় আনলক করুন 🔓
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Tab 1: Daily Meal & Bazaar Tracker */}
+        {activeTab === 'meals' && (
+          <MealsTab
+            currentCycle={currentCycle}
+            isAdmin={isAdmin && !currentCycle.isClosed}
+            isMealManager={isMealManager && !currentCycle.isClosed}
+            onOpenPinModal={() => setPinModalOpen(true)}
+            onShowToast={showToast}
+            activeSubView={mealSubView}
+            onSubViewChange={setMealSubView}
+          />
+        )}
+
+        {/* Tab 2: Member Dues & Collection */}
         {activeTab === 'dues' && (
           <DuesTab
             currentCycle={currentCycle}
             totalUtilitySharePerMember={totalUtilitySharePerMember}
-            isAdmin={isAdmin}
+            isAdmin={isAdmin && !currentCycle.isClosed}
             onUpdateBilling={handleUpdateBilling}
             onQuickFullPay={handleQuickFullPay}
             onQuickResetPay={handleQuickResetPay}
@@ -728,7 +948,7 @@ export default function Dashboard({
           />
         )}
 
-        {/* Tab 2: Utility Bills & Outgoing Payouts Tracker */}
+        {/* Tab 3: Utility Bills & Outgoing Payouts Tracker */}
         {activeTab === 'utilities' && (
           <BillsTab
             currentCycle={currentCycle}
@@ -739,7 +959,7 @@ export default function Dashboard({
             totalRemainingExpensesToPay={totalRemainingExpensesToPay}
             totalPaidBillsCount={totalPaidBillsCount}
             totalGuestContributions={totalGuestContributions}
-            isAdmin={isAdmin}
+            isAdmin={isAdmin && !currentCycle.isClosed}
             onOpenHouseRentModal={handleOpenHouseRentModal}
             onMarkHouseRentUnpaid={handleMarkHouseRentUnpaid}
             onOpenAddBillModal={() => setBillModalOpen(true)}
@@ -751,19 +971,11 @@ export default function Dashboard({
           />
         )}
 
-        {/* Tab 3: Shared Mess Pantry & Grocery Checklist (Option 5) */}
-        {activeTab === 'pantry' && (
-          <PantryTab
-            initialPantryItems={pantryItems}
-            members={members}
-            onShowToast={showToast}
-          />
-        )}
-
-        {/* Tab 4: Roommates Directory */}
+        {/* Tab 3: Roommates Directory */}
         {activeTab === 'members' && (
           <MembersTab
             members={members}
+            currentCycle={currentCycle}
             isAdmin={isAdmin}
             isPending={isPending}
             newMemberName={newMemberName}
@@ -773,6 +985,8 @@ export default function Dashboard({
             setNewMemberPhone={setNewMemberPhone}
             onAddMember={handleAddMember}
             onDeleteMember={handleDeleteMember}
+            onUpdateMember={handleUpdateMember}
+            onSetMealManager={handleSetMealManager}
             onOpenPinModal={() => setPinModalOpen(true)}
           />
         )}
@@ -801,7 +1015,6 @@ export default function Dashboard({
         netUtilityAdjustment={netUtilityAdjustment}
         memberCount={memberCount}
         importantNotesCount={importantNotes.length}
-        pantryPendingCount={pantryPendingCount}
         isAdmin={isAdmin}
         onOpenMobileCycleModal={() => {
           setMobileDrawerOpen(false);
@@ -827,11 +1040,13 @@ export default function Dashboard({
         onClose={() => setMobileCycleModalOpen(false)}
         currentCycle={currentCycle}
         initialCycles={initialCycles}
+        isAdmin={isAdmin}
         onSelectCycle={handleSelectCycle}
         onOpenNewMonthModal={() => {
           setMobileCycleModalOpen(false);
           setNewMonthModalOpen(true);
         }}
+        onToggleCycleLock={handleToggleCycleLock}
       />
 
       {/* Add Utility Bill Modal */}
@@ -887,11 +1102,16 @@ export default function Dashboard({
         onClose={() => {
           setChangePinModalOpen(false);
           setChangePinError('');
+          setCurrentPinInput('');
+          setNewPinInput('');
+          setConfirmPinInput('');
         }}
         currentPinInput={currentPinInput}
         setCurrentPinInput={setCurrentPinInput}
         newPinInput={newPinInput}
         setNewPinInput={setNewPinInput}
+        confirmPinInput={confirmPinInput}
+        setConfirmPinInput={setConfirmPinInput}
         changePinError={changePinError}
         changePinSuccess={changePinSuccess}
         onChangePin={handleChangePin}
@@ -925,6 +1145,54 @@ export default function Dashboard({
         setHouseRentNoteInput={setHouseRentNoteInput}
         onSaveHouseRentPayment={handleSaveHouseRentPayment}
         isPending={isPending}
+      />
+
+            {/* Modern Fintech Pro: Mobile Floating Bottom Navigation Dock */}
+      <FloatingDock
+        activeTab={activeTab}
+        totalDuesPending={totalDuesPending}
+        onTabChange={handleTabSwitch}
+        onQuickAction={() => setQuickActionSheetOpen(true)}
+      />
+
+      {/* Modern Fintech Pro: Center FAB Quick Action Sheet */}
+      <QuickActionSheet
+        isOpen={quickActionSheetOpen}
+        onClose={() => setQuickActionSheetOpen(false)}
+        onAddBazar={() => {
+          if (currentCycle.isClosed) {
+            showToast('এই সাইকেলটি সংরক্ষিত (Archived)। বাজার খরচ লিখতে প্রথমে সাইকেল আনলক করুন।', 'info');
+            return;
+          }
+          setMealSubView('daily');
+          handleTabSwitch('meals');
+        }}
+        onRecordMeal={() => {
+          if (currentCycle.isClosed) {
+            showToast('এই সাইকেলটি সংরক্ষিত (Archived)। মিল পরিবর্তন করতে প্রথমে সাইকেল আনলক করুন।', 'info');
+            return;
+          }
+          setMealSubView('daily');
+          handleTabSwitch('meals');
+        }}
+        onAddDeposit={() => {
+          setMealSubView('balances');
+          handleTabSwitch('meals');
+        }}
+        onAddBill={() => {
+          if (currentCycle.isClosed) {
+            showToast('এই সাইকেলটি সংরক্ষিত (Archived)। বিল যোগ করতে প্রথমে সাইকেল আনলক করুন।', 'info');
+            return;
+          }
+          handleTabSwitch('utilities');
+          if (!isAdmin) {
+            showToast('নতুন বিল যোগ করতে অ্যাডমিন পিন দিয়ে আনলক করুন 🔒', 'info');
+            setPinModalOpen(true);
+            return;
+          }
+          setBillModalOpen(true);
+        }}
+        onAddNote={handleOpenAddNote}
       />
 
       {/* Non-blocking Toast Alerts */}
