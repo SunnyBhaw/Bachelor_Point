@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { cookies, headers } from 'next/headers';
 import crypto from 'crypto';
 import { cleanPhoneNumber, normalizeBanglaText, banglaToAsciiDigits } from '@/lib/banglaUtils';
+import { computePeriodSpanDays } from '@/lib/mealCalculations';
 
 const DEFAULT_ADMIN_PIN = '1234';
 const DEFAULT_MEAL_MANAGER_PIN = '5678';
@@ -1257,6 +1258,48 @@ export async function updateMemberMealDeposit(
     data: { mealDeposit: sanitized },
   });
 
+  revalidatePath('/');
+  return updated;
+}
+
+export async function updateMealPeriod(
+  cycleId: string,
+  mealStartDate: string,
+  mealEndDate: string
+) {
+  await requireMealManagerOrAdmin();
+  if (!cycleId) throw new Error('Missing cycle ID');
+
+  const trimmedStart = mealStartDate.trim();
+  const trimmedEnd = mealEndDate.trim();
+  const dayCount = computePeriodSpanDays(trimmedStart, trimmedEnd);
+
+  if (dayCount === null) {
+    throw new Error('শুরুর ও শেষের সঠিক তারিখ নির্বাচন করুন (YYYY-MM-DD)');
+  }
+  if (dayCount < 1) {
+    throw new Error('শেষের তারিখ অবশ্যই শুরুর তারিখের পর হতে হবে');
+  }
+  if (dayCount > 90) {
+    throw new Error('একটি মিল খাতা পর্ব সর্বোচ্চ ৯০ দিনের হতে পারবে');
+  }
+
+  const existing = await prisma.billingCycle.findUnique({
+    where: { id: cycleId },
+    select: { isClosed: true },
+  });
+  if (!existing) throw new Error('Billing cycle not found');
+  if (existing.isClosed) {
+    throw new Error('সংরক্ষিত (Archived) সাইকেলের তারিখ পরিবর্তন করা সম্ভব নয় 🔒');
+  }
+
+  const updated = await prisma.billingCycle.update({
+    where: { id: cycleId },
+    data: {
+      mealStartDate: trimmedStart,
+      mealEndDate: trimmedEnd,
+    },
+  });
   revalidatePath('/');
   return updated;
 }

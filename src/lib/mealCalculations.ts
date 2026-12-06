@@ -123,6 +123,35 @@ function getDaysInCycle(year: number, month: number): string[] {
 }
 
 /**
+ * Parses a strict "YYYY-MM-DD" string anchored at local noon (12:00:00)
+ * to prevent UTC midnight or DST boundary date shifts. Returns null if invalid.
+ */
+export function parseLocalNoonDate(isoDate?: string | null): Date | null {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const parsed = new Date(y, m - 1, d, 12, 0, 0);
+  if (
+    isNaN(parsed.getTime()) ||
+    parsed.getFullYear() !== y ||
+    parsed.getMonth() !== m - 1 ||
+    parsed.getDate() !== d
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+/**
+ * Returns the inclusive number of days between two "YYYY-MM-DD" dates, or null if invalid.
+ */
+export function computePeriodSpanDays(startIso?: string | null, endIso?: string | null): number | null {
+  const start = parseLocalNoonDate(startIso);
+  const end = parseLocalNoonDate(endIso);
+  if (!start || !end) return null;
+  return Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+}
+
+/**
  * Generates an array of "YYYY-MM-DD" dates for arbitrary start and end dates (e.g. 15 Oct to 30 Nov)
  */
 export function getDaysInDateRange(
@@ -131,28 +160,21 @@ export function getDaysInDateRange(
   fallbackYear: number = new Date().getFullYear(),
   fallbackMonth: number = new Date().getMonth() + 1
 ): string[] {
-  if (startDate && endDate) {
-    const sParts = startDate.split('-').map(Number);
-    const eParts = endDate.split('-').map(Number);
-    if (sParts.length === 3 && eParts.length === 3) {
-      // Anchor to local noon to prevent UTC midnight shifts or DST day jumps
-      const current = new Date(sParts[0], sParts[1] - 1, sParts[2], 12, 0, 0);
-      const end = new Date(eParts[0], eParts[1] - 1, eParts[2], 12, 0, 0);
-      if (!isNaN(current.getTime()) && !isNaN(end.getTime()) && current <= end) {
-        const days: string[] = [];
-        const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
-        let count = 0;
-        while (current <= end && count < 90) {
-          const y = current.getFullYear();
-          const m = pad(current.getMonth() + 1);
-          const d = pad(current.getDate());
-          days.push(`${y}-${m}-${d}`);
-          current.setDate(current.getDate() + 1);
-          count++;
-        }
-        if (days.length > 0) return days;
-      }
+  const current = parseLocalNoonDate(startDate);
+  const end = parseLocalNoonDate(endDate);
+  if (current && end && current <= end) {
+    const days: string[] = [];
+    const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+    let count = 0;
+    while (current <= end && count < 90) {
+      const y = current.getFullYear();
+      const m = pad(current.getMonth() + 1);
+      const d = pad(current.getDate());
+      days.push(`${y}-${m}-${d}`);
+      current.setDate(current.getDate() + 1);
+      count++;
     }
+    if (days.length > 0) return days;
   }
   return getDaysInCycle(fallbackYear, fallbackMonth);
 }

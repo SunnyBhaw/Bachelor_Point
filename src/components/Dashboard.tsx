@@ -24,6 +24,7 @@ import {
   deleteImportantNote,
   toggleHouseRentPayment,
   toggleUtilityBillPayment,
+  updateMealPeriod,
 } from '@/app/actions';
 
 import {
@@ -422,6 +423,28 @@ export default function Dashboard({
       router.refresh();
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'মিল ম্যানেজার আপডেট করতে ব্যর্থ', 'error');
+      throw err;
+    }
+  };
+
+  // Update Meal Sheet Date Range (Meal Manager or Admin)
+  const handleUpdateMealPeriod = async (mealStartDate: string, mealEndDate: string) => {
+    try {
+      const updated = await updateMealPeriod(currentCycle.id, mealStartDate, mealEndDate);
+      startTransition(() => {
+        setCurrentCycle((prev) => ({
+          ...prev,
+          mealStartDate: updated.mealStartDate,
+          mealEndDate: updated.mealEndDate,
+        }));
+      });
+      showToast(
+        `মিল খাতা পর্ব আপডেট হয়েছে: ${updated.mealStartDate} হতে ${updated.mealEndDate} 📅`,
+        'success'
+      );
+      router.refresh();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'মিল পর্বের তারিখ আপডেট করতে ব্যর্থ', 'error');
       throw err;
     }
   };
@@ -928,6 +951,7 @@ export default function Dashboard({
             isAdmin={isAdmin && !currentCycle.isClosed}
             isMealManager={isMealManager && !currentCycle.isClosed}
             onOpenPinModal={() => setPinModalOpen(true)}
+            onUpdateMealPeriod={handleUpdateMealPeriod}
             onShowToast={showToast}
             activeSubView={mealSubView}
             onSubViewChange={setMealSubView}

@@ -23,7 +23,9 @@ import {
 } from '../types';
 import {
   computeMessMealReport,
+  computePeriodSpanDays,
   getDaysInDateRange,
+  parseLocalNoonDate,
 } from '@/lib/mealCalculations';
 import {
   recordDailyMeal,
@@ -46,6 +48,7 @@ interface MealsTabProps {
   isAdmin: boolean;
   isMealManager?: boolean;
   onOpenPinModal: () => void;
+  onUpdateMealPeriod?: (mealStartDate: string, mealEndDate: string) => Promise<void>;
   onShowToast: (message: string, type?: 'success' | 'error' | 'info') => void;
   activeSubView?: 'daily' | 'balances' | 'matrix';
   onSubViewChange?: (view: 'daily' | 'balances' | 'matrix') => void;
@@ -61,11 +64,20 @@ const BAZAR_PRESETS = [
   'সকালের নাস্তা',
 ];
 
+function addDaysIso(startIso: string, addDays: number): string {
+  const base = parseLocalNoonDate(startIso);
+  if (!base) return startIso;
+  base.setDate(base.getDate() + addDays);
+  const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  return `${base.getFullYear()}-${pad(base.getMonth() + 1)}-${pad(base.getDate())}`;
+}
+
 export default function MealsTab({
   currentCycle,
   isAdmin,
   isMealManager = false,
   onOpenPinModal,
+  onUpdateMealPeriod,
   onShowToast,
   activeSubView,
   onSubViewChange,
@@ -167,6 +179,72 @@ export default function MealsTab({
     currentCycle.mealManagerId || ''
   );
   const [managerPinInput, setManagerPinInput] = useState('');
+
+  // Edit Meal Period / Date Range state (Meal Manager or Admin)
+  const [periodModalOpen, setPeriodModalOpen] = useState(false);
+  const [periodStartInput, setPeriodStartInput] = useState(
+    currentCycle.mealStartDate || daysInMonth[0] || ''
+  );
+  const [periodEndInput, setPeriodEndInput] = useState(
+    currentCycle.mealEndDate || daysInMonth[daysInMonth.length - 1] || ''
+  );
+  const [isSavingPeriod, setIsSavingPeriod] = useState(false);
+
+  React.useEffect(() => {
+    if (!periodModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPeriodModalOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [periodModalOpen]);
+
+  const handleOpenEditPeriod = () => {
+    if (!canEdit) {
+      if (currentCycle.isClosed) {
+        onShowToast('সংরক্ষিত সাইকেলে তারিখ পরিবর্তন করা সম্ভব নয় 🔒', 'info');
+        return;
+      }
+      onShowToast('তারিখ পরিবর্তন করতে মিল ম্যানেজার বা অ্যাডমিন আনলক করুন 🔒', 'info');
+      onOpenPinModal();
+      return;
+    }
+    setPeriodStartInput(currentCycle.mealStartDate || daysInMonth[0] || '');
+    setPeriodEndInput(currentCycle.mealEndDate || daysInMonth[daysInMonth.length - 1] || '');
+    setPeriodModalOpen(true);
+  };
+
+  const handleApplyFullMonthPreset = () => {
+    const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+    const lastDay = new Date(currentCycle.year, currentCycle.month, 0).getDate();
+    setPeriodStartInput(`${currentCycle.year}-${pad(currentCycle.month)}-01`);
+    setPeriodEndInput(`${currentCycle.year}-${pad(currentCycle.month)}-${pad(lastDay)}`);
+  };
+
+  const handleSaveMealPeriod = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    const span = computePeriodSpanDays(periodStartInput, periodEndInput);
+    if (span === null || span < 1) {
+      onShowToast('শেষের তারিখ অবশ্যই শুরুর তারিখের সমান বা পর হতে হবে', 'error');
+      return;
+    }
+    if (span > 90) {
+      onShowToast('একটি মিল খাতা পর্ব সর্বোচ্চ ৯০ দিনের হতে পারবে', 'error');
+      return;
+    }
+    if (!onUpdateMealPeriod) return;
+
+    setIsSavingPeriod(true);
+    try {
+      await onUpdateMealPeriod(periodStartInput, periodEndInput);
+      setPeriodModalOpen(false);
+    } catch {
+      // Parent handler displays error toast
+    } finally {
+      setIsSavingPeriod(false);
+    }
+  };
 
   React.useEffect(() => {
     setSelectedManagerId(currentCycle.mealManagerId || '');
@@ -508,10 +586,25 @@ export default function MealsTab({
             <Calendar className="w-4 h-4 text-indigo-600" />
             মিল খাতা পর্ব:
           </span>
-          <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold border border-indigo-200">
-            {currentCycle.mealStartDate ? currentCycle.mealStartDate : daysInMonth[0]} হতে{' '}
-            {currentCycle.mealEndDate ? currentCycle.mealEndDate : daysInMonth[daysInMonth.length - 1]} ({daysInMonth.length} দিন)
-          </span>
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={handleOpenEditPeriod}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold border border-indigo-200 transition-colors cursor-pointer"
+              title="মিল খাতা পর্বের তারিখ পরিবর্তন করুন"
+            >
+              <span>
+                {currentCycle.mealStartDate ? currentCycle.mealStartDate : daysInMonth[0]} হতে{' '}
+                {currentCycle.mealEndDate ? currentCycle.mealEndDate : daysInMonth[daysInMonth.length - 1]} ({daysInMonth.length} দিন)
+              </span>
+              <Edit2 className="w-3 h-3 text-indigo-600" />
+            </button>
+          ) : (
+            <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold border border-indigo-200">
+              {currentCycle.mealStartDate ? currentCycle.mealStartDate : daysInMonth[0]} হতে{' '}
+              {currentCycle.mealEndDate ? currentCycle.mealEndDate : daysInMonth[daysInMonth.length - 1]} ({daysInMonth.length} দিন)
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 text-xs">
@@ -1542,6 +1635,173 @@ export default function MealsTab({
                 {isPending ? 'সংরক্ষণ হচ্ছে...' : 'ম্যানেজার নিযুক্ত করুন'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Meal Period / Date Range Modal (Meal Manager or Admin) */}
+      {periodModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="period-modal-title"
+          onClick={() => setPeriodModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in"
+        >
+          <div
+            className="w-full max-w-sm bg-white rounded-3xl p-5 shadow-2xl border border-slate-200/90 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
+                  <Calendar className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 id="period-modal-title" className="text-sm font-bold text-slate-900">
+                    মিল খাতা পর্বের তারিখ নির্ধারণ
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    পছন্দমতো শুরুর ও শেষের তারিখ সেট করুন (সর্বোচ্চ ৯০ দিন)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPeriodModalOpen(false)}
+                className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center text-sm font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {(() => {
+              const previewSpan = computePeriodSpanDays(periodStartInput, periodEndInput);
+              const isInvalidRange = previewSpan === null || previewSpan < 1 || previewSpan > 90;
+              const outOfRangeMeals =
+                !isInvalidRange
+                  ? dailyMeals.filter(
+                      (m) => m.mealCount > 0 && (m.date < periodStartInput || m.date > periodEndInput)
+                    ).length
+                  : 0;
+              const outOfRangeBazars =
+                !isInvalidRange
+                  ? dailyBazars.filter(
+                      (b) => b.amount > 0 && (b.date < periodStartInput || b.date > periodEndInput)
+                    ).length
+                  : 0;
+
+              return (
+                <form onSubmit={handleSaveMealPeriod} className="space-y-3.5">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        শুরুর তারিখ (Start)
+                      </label>
+                      <input
+                        type="date"
+                        value={periodStartInput}
+                        onChange={(e) => setPeriodStartInput(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono font-bold focus:border-indigo-500 focus:outline-hidden bg-slate-50"
+                        autoFocus
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        শেষের তারিখ (End)
+                      </label>
+                      <input
+                        type="date"
+                        value={periodEndInput}
+                        min={periodStartInput}
+                        onChange={(e) => setPeriodEndInput(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono font-bold focus:border-indigo-500 focus:outline-hidden bg-slate-50"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  {/* Quick Duration Presets */}
+                  <div>
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                      দ্রুত সময়সীমা (Quick Presets)
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleApplyFullMonthPreset}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 text-[11px] font-semibold border border-slate-200 cursor-pointer"
+                      >
+                        চলতি মাস
+                      </button>
+                      {[30, 45, 60].map((days) => (
+                        <button
+                          key={days}
+                          type="button"
+                          onClick={() => {
+                            if (periodStartInput) {
+                              setPeriodEndInput(addDaysIso(periodStartInput, days - 1));
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 text-[11px] font-semibold border border-slate-200 cursor-pointer"
+                        >
+                          {days} দিন
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Live Span / Validation Status */}
+                  <div
+                    className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between ${
+                      isInvalidRange
+                        ? 'bg-rose-50 border-rose-200 text-rose-700'
+                        : 'bg-indigo-50/70 border-indigo-200 text-indigo-800'
+                    }`}
+                  >
+                    <span>
+                      {previewSpan === null
+                        ? 'সঠিক তারিখ নির্বাচন করুন'
+                        : previewSpan < 1
+                        ? 'শেষের তারিখ শুরুর আগে হতে পারবে না'
+                        : previewSpan > 90
+                        ? `সর্বোচ্চ ৯০ দিন অনুমোদিত (নির্বাচিত: ${previewSpan} দিন)`
+                        : `মোট মেয়াদ: ${previewSpan} দিন`}
+                    </span>
+                    {!isInvalidRange && (
+                      <span className="font-mono text-[11px]">
+                        {periodStartInput.slice(5)} → {periodEndInput.slice(5)}
+                      </span>
+                    )}
+                  </div>
+
+                  {(outOfRangeMeals > 0 || outOfRangeBazars > 0) && (
+                    <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900 leading-relaxed">
+                      ⚠️ নির্বাচিত তারিখের বাইরে <strong>{outOfRangeMeals}</strong> টি মিল ও{' '}
+                      <strong>{outOfRangeBazars}</strong> টি বাজার এন্ট্রি রয়েছে। সেগুলো মুছে যাবে না, তবে ক্যালেন্ডার ও এক্সেল শিটের তারিখে দেখা যাবে না।
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setPeriodModalOpen(false)}
+                      className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                    >
+                      বাতিল
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingPeriod || isInvalidRange}
+                      className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer disabled:opacity-50"
+                    >
+                      {isSavingPeriod ? 'সংরক্ষণ হচ্ছে...' : 'তারিখ সংরক্ষণ করুন'}
+                    </button>
+                  </div>
+                </form>
+              );
+            })()}
           </div>
         </div>
       )}
